@@ -147,6 +147,62 @@ window.__ModuleLoader__.load({
       body: JSON.stringify(body || {}),
     })
 
+    // ------------------------------------------------------------- bridge
+    // The model talks to the preview iframe through this tab. The outer
+    // simulator iframe is CROSS-origin to the DSH page (different port), so DOM
+    // work happens inside the simulator page itself — the vendor fork patch
+    // (tools/glass-snippet.js) runs the snapshot/interact executor where the
+    // mp page iframe IS same-origin. This tab only relays: poll the host
+    // mailbox → postMessage the command into the iframe → collect the reply →
+    // post it back to the host. The bridge needs the preview tab OPEN; that is
+    // its one limit.
+    let bridgeTimer = 0
+    const bridgePending = new Map() // cmd id -> outer iframe we asked (for source check)
+    function bridgeOuter() {
+      const el = document.querySelector('iframe.wp-frame')
+      return el && el.contentWindow ? el : null
+    }
+    function bridgeRelayReply(event) {
+      const data = event && event.data
+      if (!data || data.__wxaBridge !== 1 || !data.id) return
+      const outer = bridgePending.get(data.id)
+      if (!outer || event.source !== outer.contentWindow) return
+      bridgePending.delete(data.id)
+      apiPost('bridge/done', { id: data.id, result: data.result || { ok: false, error: 'bad-reply' } })
+        .catch(() => { /* the tool call times out */ })
+    }
+    function bridgeTick() {
+      // Poll even without an iframe: the fresh poll is how the host knows a
+      // tab is open; commands with nowhere to go settle immediately with a
+      // precise error instead of timing out.
+      apiGet('bridge/pending').then((data) => {
+        if (!data || !data.ok || !Array.isArray(data.commands)) return
+        const outer = bridgeOuter()
+        for (const cmd of data.commands) {
+          if (!outer) {
+            apiPost('bridge/done', { id: cmd.id, result: { ok: false, error: 'no-iframe', hint: '预览页还没渲染出来（项目未运行或页面在加载）' } }).catch(() => {})
+            continue
+          }
+          bridgePending.set(cmd.id, outer)
+          setTimeout(() => bridgePending.delete(cmd.id), 30_000)
+          try { outer.contentWindow.postMessage({ __wxaBridgeCmd: 1, id: cmd.id, type: cmd.type, payload: cmd.payload || {} }, '*') }
+          catch { bridgePending.delete(cmd.id); apiPost('bridge/done', { id: cmd.id, result: { ok: false, error: 'post-failed' } }).catch(() => {}) }
+        }
+      }, () => { /* host offline; the next tick retries */ })
+    }
+    function ensureBridge(on) {
+      if (on && !bridgeTimer) {
+        bridgeTick()
+        bridgeTimer = setInterval(bridgeTick, 2000)
+        window.addEventListener('message', bridgeRelayReply)
+      } else if (!on && bridgeTimer) {
+        clearInterval(bridgeTimer)
+        bridgeTimer = 0
+        bridgePending.clear()
+        window.removeEventListener('message', bridgeRelayReply)
+      }
+    }
+
     // ----------------------------------------------------------------- store
     // One observable per session tab group: { servers, offline, scanning, scanNote }
     // MUST be `let` with copy-on-write: useSyncExternalStore compares snapshots
@@ -426,6 +482,9 @@ window.__ModuleLoader__.load({
       ensureStyle()
       const store = useServers()
       React.useEffect(() => { ensurePolling(true); return () => ensurePolling(false) }, [])
+      // The model↔preview bridge rides this tab: mounted = the tab is open, so
+      // the mailbox is drained only while someone can see the effects.
+      React.useEffect(() => { ensureBridge(true); return () => ensureBridge(false) }, [])
 
       const [selectedId, setSelectedId] = React.useState('')
       const [reloadNonce, setReloadNonce] = React.useState(0)

@@ -30,6 +30,10 @@
 
 改代码后只要 dev watcher（或手动构建）产出新的 mp-weixin/weapp 目录，预览自动热更新。
 
+进阶：对 AI 说「看看预览页现在渲染成什么样」或「帮我点一下预览里的下一步」——
+`snapshot` / `interact` 两个 action 让模型读懂渲染结果并直接操作预览
+（需「小程序预览」标签保持打开，详见 docs/DETAIL.md）。
+
 详细说明见 [docs/DETAIL.md](docs/DETAIL.md)。
 
 ## 目录结构

@@ -1,6 +1,6 @@
 {
   "name": "dsh-wxapp-preview",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "private": true,
   "description": "Real-time WeChat mini program preview (native / uni-app / Taro) in the DSH right sidebar, powered by wxa-runner",
   "type": "module",

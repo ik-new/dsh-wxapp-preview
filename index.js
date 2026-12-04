@@ -36,6 +36,33 @@ const dirName = isWin ? w32.dirname : posix.dirname
 const STATE_DIR = () => joinAny(homedir(), '.dsh', 'wxa-preview')
 const STATE_FILE = () => joinAny(STATE_DIR(), 'servers.json')
 const WORKSPACE_FILE = () => joinAny(STATE_DIR(), 'workspaces.json')
+
+// ---------------------------------------------------------------------------
+// Sidebar bridge: the preview iframe lives in the user's browser tab, so the
+// model reaches it through a mailbox the sidebar tab drains by polling. A
+// command is queued here, the open tab executes it against the same-origin
+// mp iframe, and posts the result back; the tool call waits on the queue.
+// The bridge only works while the preview tab is OPEN — that is its one limit.
+// ---------------------------------------------------------------------------
+const BRIDGE_TTL_MS = 25_000
+const BRIDGE_MAX_INFLIGHT = 4
+let bridgeSeq = 0
+
+function bridgeNewCommand(state, type, payload) {
+  const id = `cmd_${Date.now().toString(36)}_${++bridgeSeq}`
+  const cmd = { id, type, payload: payload || {}, createdAt: Date.now(), result: null }
+  state.bridge.commands.set(id, cmd)
+  return cmd
+}
+
+function bridgePrune(state) {
+  const now = Date.now()
+  for (const [id, cmd] of state.bridge.commands) {
+    // results linger so the waiting tool call can pick them up; commands never
+    // claimed (tab closed mid-flight) expire twice as late
+    if (now - cmd.createdAt > (cmd.result ? BRIDGE_TTL_MS : BRIDGE_TTL_MS * 2)) state.bridge.commands.delete(id)
+  }
+}
 const MAX_REMEMBERED = 8
 const LAUNCH_SCRIPT = joinAny(selfDir, 'launch.js')
 const API_PREFIX = '/wxa-preview'
@@ -198,6 +225,7 @@ function createState(ctx) {
     wd: null, // workingDirectory service face (bound when tools are injected)
     servers: new Map(), // id -> record
     workspaces: [], // remembered session/repo roots, most recent first (sidebar scan fallback)
+    bridge: { commands: new Map(), lastPing: 0 }, // sidebar bridge mailbox (snapshot/interact)
     disposed: false,
   }
 }
@@ -622,9 +650,34 @@ async function api(state, ctx, req, res, action) {
     return sendJson(req, res, 200, { ok: true, status: rec.status, error: rec.error, page: rec.page, log: rec.log.slice(-80) })
   }
 
+  // --- sidebar bridge (model ⇄ preview iframe): mailbox polled by the tab ---
+  // GET bridge/pending: hand the open tab any queued commands (claim once).
+  if (req.method === 'GET' && action === 'bridge/pending') {
+    state.bridge.lastPing = Date.now()
+    bridgePrune(state)
+    const out = []
+    for (const cmd of state.bridge.commands.values()) {
+      if (!cmd.result && !cmd.claimed) { cmd.claimed = true; out.push({ id: cmd.id, type: cmd.type, payload: cmd.payload }) }
+    }
+    return sendJson(req, res, 200, { ok: true, commands: out })
+  }
+
   if (req.method === 'POST') {
     let body = {}
-    try { body = await readBody(req) } catch (e) { return sendJson(req, res, 400, { ok: false, error: e.message }) }
+    // snapshots ride bridge/done and can be large; everything else stays small
+    const bodyLimit = action === 'bridge/done' ? 512 * 1024 : 64 * 1024
+    try { body = await readBody(req, bodyLimit) } catch (e) { return sendJson(req, res, 400, { ok: false, error: e.message }) }
+
+    // bridge heartbeat: the tab pings so a tool call can tell "a tab is open"
+    if (action === 'bridge/ping') { state.bridge.lastPing = Date.now(); return sendJson(req, res, 200, { ok: true }) }
+    // bridge result: the tab posts back a command's outcome
+    if (action === 'bridge/done') {
+      state.bridge.lastPing = Date.now()
+      const cmd = state.bridge.commands.get(String(body.id || ''))
+      if (cmd) cmd.result = isRecord(body.result) ? body.result : { ok: false, error: 'bad-result' }
+      return sendJson(req, res, 200, { ok: true })
+    }
+
     const rec = findRec(state, body)
 
     if (action === 'start') {
@@ -691,14 +744,19 @@ const TOOL_PARAMETERS = {
   properties: {
     action: {
       type: 'string',
-      enum: ['status', 'scan', 'start', 'stop', 'restart', 'add', 'setpage', 'log'],
-      description: 'status: list servers; scan: detect mp build outputs in a workspace; start: launch preview for a dir (auto-registers); stop/restart: control one; add: register a dir without starting; setpage: switch the previewed page; log: tail the dev-server log.',
+      enum: ['status', 'scan', 'start', 'stop', 'restart', 'add', 'setpage', 'log', 'snapshot', 'interact'],
+      description: 'status: list servers; scan: detect mp build outputs in a workspace; start: launch preview for a dir (auto-registers); stop/restart: control one; add: register a dir without starting; setpage: switch the previewed page; log: tail the dev-server log; snapshot: read the rendered page inside the preview iframe (element tree with refs + coordinates — requires the sidebar preview tab open); interact: drive the preview (tap/input/scroll/reload) using coordinates or refs from a snapshot.',
     },
     dir: { type: 'string', description: 'Mini program build output directory (contains app.json), e.g. <project>/dist/dev/mp-weixin. For scan: workspace root to search instead of the session working directory.' },
     kind: { type: 'string', enum: ['native', 'uniapp', 'taro'], description: 'Project flavor hint; auto-detected from package.json when omitted.' },
     page: { type: 'string', description: 'Page route to display, e.g. "pages/index/index". Omit for the app entry page.' },
     port: { type: 'number', description: 'Preferred port for start/add. Omit to auto-pick from 3000.' },
     autoStart: { type: 'boolean', description: 'For add: also restart this server when DSH restarts. Default false (register only).' },
+    maxNodes: { type: 'number', description: 'For snapshot: cap on returned elements (50–800, default 400).' },
+    input: {
+      type: 'object',
+      description: 'For interact: the interaction. {action:"tap"|"input"|"scroll"|"reload", ref?, x?, y?, text?, dy?, selector?}. tap/input prefer ref (from snapshot; refs are valid until the next snapshot); x/y are viewport px as reported by snapshot rects. input.text = text to type into the focused/matched field. scroll dy: negative = up.',
+    },
   },
   required: ['action'],
 }
@@ -713,6 +771,8 @@ const TOOL_OUTPUT_SCHEMA = {
     candidates: { type: 'array', items: { type: 'object' } },
     server: { type: 'object' },
     log: { type: 'array', items: { type: 'string' } },
+    snapshot: { type: 'object' },
+    result: { type: 'object' },
   },
   required: ['ok'],
 }
@@ -733,6 +793,19 @@ function renderResult(_args, value) {
       ? v.servers.map(s => `- ${s.name} [${s.kind}] ${s.status}${s.url ? ` ${s.url}` : ''}`).join('\n')
       : '暂无已注册的小程序预览服务器'
   } else if (Array.isArray(v.log)) text = v.log.join('\n') || '(空)'
+  else if (v.snapshot && Array.isArray(v.snapshot.nodes)) {
+    const s = v.snapshot
+    const line = (n) => {
+      const bits = [`[${n.ref}] <${n.tag}>`]
+      if (n.text) bits.push(JSON.stringify(n.text.length > 60 ? `${n.text.slice(0, 57)}…` : n.text))
+      if (n.cls) bits.push(`.${String(n.cls).split(/\s+/).slice(0, 2).join('.')}`)
+      if (n.tap) bits.push('tap')
+      if (n.input) bits.push('input')
+      if (n.rect) bits.push(`@${n.rect[0]},${n.rect[1]} ${n.rect[2]}x${n.rect[3]}`)
+      return `${'  '.repeat(Math.min(6, n.depth || 0))}${bits.join(' ')}`
+    }
+    text = `页面 ${s.page || '?'} (${s.scrollY || 0}px↓, ${s.width}x${s.height}):\n${s.nodes.map(line).join('\n')}${s.truncated ? '\n(已截断，可加大 maxNodes)' : ''}`
+  } else if (v.result) text = `交互完成: ${JSON.stringify(v.result).slice(0, 400)}`
   else text = 'ok'
   if (v.hint && v.ok !== false) text += `\n提示: ${v.hint}`
   return [{ type: 'text', text }]
@@ -753,6 +826,38 @@ function sessionWorkspace(state, exec) {
     }
   } catch { /* the service face may not expose more */ }
   return ''
+}
+
+// Queue a bridge command and wait for the sidebar tab to execute it. Resolves
+// with the tab's result, or an error-shaped object when no tab is listening or
+// the tab stayed busy. Poll cadence in the client is ~2s, so 15s covers
+// claim + execute + postback with headroom.
+function bridgeDispatch(state, type, payload, timeoutMs = 15_000) {
+  return new Promise((resolve) => {
+    const fresh = Date.now() - state.bridge.lastPing < 6_000
+    if (!fresh) {
+      resolve({ ok: false, error: 'no-bridge', hint: '右侧边栏「小程序预览」标签没打开：桥需要该标签处于打开状态（它会每 2 秒取一次指令）' })
+      return
+    }
+    bridgePrune(state)
+    let inflight = 0
+    for (const cmd of state.bridge.commands.values()) if (!cmd.result) inflight += 1
+    if (inflight >= BRIDGE_MAX_INFLIGHT) { resolve({ ok: false, error: 'bridge-busy' }); return }
+    const cmd = bridgeNewCommand(state, type, payload)
+    const timer = setTimeout(() => {
+      if (!cmd.result) { state.bridge.commands.delete(cmd.id); resolve({ ok: false, error: 'bridge-timeout', hint: '侧栏标签可能在指令送达前被关闭了' }) }
+    }, timeoutMs)
+    timer.unref?.()
+    const watch = setInterval(() => {
+      if (cmd.result) {
+        clearInterval(watch)
+        clearTimeout(timer)
+        state.bridge.commands.delete(cmd.id)
+        resolve(cmd.result)
+      }
+    }, 200)
+    watch.unref?.()
+  })
 }
 
 function buildTool(state) {
@@ -815,6 +920,20 @@ function buildTool(state) {
           rec.pageRev += 1
           persist(state)
           return { ok: true, server: recordView(state, rec) }
+        }
+
+        // --- model ⇄ preview-iframe bridge (needs the sidebar tab open) -----
+        if (action === 'snapshot') {
+          return await bridgeDispatch(state, 'snapshot', {
+            maxNodes: Number.isInteger(input.maxNodes) ? Math.min(800, Math.max(50, input.maxNodes)) : 400,
+          })
+        }
+        if (action === 'interact') {
+          const p = isRecord(input.input) ? input.input : {}
+          if (typeof p.action !== 'string') {
+            return { ok: false, error: 'interact-input-required', hint: 'input 形如 {action:"tap", ref:"n12"} 或 {action:"tap", x:187, y:420} / {action:"input", ref, text} / {action:"scroll", dy:-300} / {action:"reload"}；ref 来自上一次 snapshot' }
+          }
+          return await bridgeDispatch(state, 'interact', p)
         }
 
         if (action === 'add' || action === 'start') {

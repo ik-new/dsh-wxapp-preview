@@ -14,7 +14,9 @@ if (!existsSync(hostJs)) {
   process.exit(0)
 }
 const current = readFileSync(hostJs, 'utf8')
-if (current.includes('__wxaGlassInstalled')) {
+if (current.includes('__wxaBridgeInstalled')) {
+  // the bridge marker is the newest addition; its presence means the whole
+  // snippet (glass + bridge) is already in place
   console.log('[apply-glass] already applied.')
   process.exit(0)
 }

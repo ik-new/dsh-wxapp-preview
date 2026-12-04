@@ -62,6 +62,26 @@
 追加到 `host.js` 末尾（幂等，已打过就跳过），所以重装依赖也不会丢。
 手动重放：在插件目录执行 `node tools/apply-glass.mjs`。
 
+## 让 AI 看见并操作预览页（snapshot / interact）
+
+`wxa_preview` 工具除了管进程，还能**读懂当前渲染出来的页面、替你点按输入**：
+
+- `action=snapshot`：把预览页渲染后的元素树读回来——每个节点带 ref 编号、
+  标签、可见文本、坐标矩形，以及 tap/input 能力标记。AI 由此"看见"页面。
+- `action=interact`：`tap`（ref 或 x/y 坐标）、`input`（往输入框填字）、
+  `scroll`、`reload`。点击走的是模拟器自己的 mousedown→touch→tap 链路，
+  小程序的 bindtap、表单、路由全都正常响应；你在侧栏里实时看它操作。
+
+典型玩法："看看预览现在长什么样、有没有错位" → snapshot 后 AI 对着坐标检查；
+"帮我把第一步下一步点完" → snapshot → tap → snapshot 循环推进。
+
+**前提与边界**：桥的落点在侧栏标签——**「小程序预览」标签必须开着**（关了桥就
+断，工具会明确报 `no-bridge` 而不是傻等）；快照是结构读取，不是像素截图；
+ref 在下一次 snapshot 后作废；指令端到端约 1–3 秒（2 秒轮询 + 执行 + 回传）。
+实现上侧栏页与模拟器跨源，所以指令由侧栏 `postMessage` 进模拟器宿主页面，由
+host.js 末尾的另一段 fork 补丁（同 `tools/glass-snippet.js`，与毛玻璃同文件维护）
+在同源的页面 iframe 里执行后原路返回。
+
 ## 致谢
 
 核心运行时来自 [open-wxa/wxa-runner](https://github.com/open-wxa/wxa-runner)（MIT 协议）。本插件只做进程管理、侧栏 UI 和 AI 工具接线。

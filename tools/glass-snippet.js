@@ -83,3 +83,141 @@
       update();
     } catch { /* the fork patch is cosmetic; never break the runner */ }
   })();
+
+// ==== wxa-preview fork patch: model bridge (snapshot / interact) ====
+// The DSH sidebar page is cross-origin to this host page, so it cannot read
+// this DOM; it postMessages commands here, and THIS script — running inside
+// the simulator host page, same-origin with the mini-program page iframe —
+// executes them and posts the result back through event.source.
+  (() => {
+    try {
+      if (window.__wxaBridgeInstalled) return;
+      window.__wxaBridgeInstalled = true;
+      let refs = new Map(); // ref id -> element, valid until the next snapshot
+      const mpFrame = () => {
+        const frame = document.querySelector("iframe[data-current]") || (() => {
+          const all = document.querySelectorAll("iframe[data-webview-id]");
+          return all.length ? all[all.length - 1] : null;
+        })();
+        if (!frame) return null;
+        try { return frame.contentDocument && frame.contentDocument.body ? frame : null; } catch { return null; }
+      };
+      const INTERACTIVE = { A: 1, BUTTON: 1, INPUT: 1, TEXTAREA: 1, SELECT: 1 };
+      const doSnapshot = (payload) => {
+        const frame = mpFrame();
+        if (!frame) return { ok: false, error: "no-iframe", hint: "预览页还没渲染出来（项目未运行或页面在加载）" };
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        const maxNodes = Math.min(800, Math.max(50, (payload && payload.maxNodes) || 400));
+        const nodes = [];
+        refs = new Map();
+        let truncated = false;
+        const walk = (el, depth) => {
+          for (const child of el.children) {
+            if (nodes.length >= maxNodes) { truncated = true; return; }
+            let rect = null;
+            try {
+              const r = child.getBoundingClientRect();
+              if (r.width >= 2 && r.height >= 2) rect = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+            } catch { /* ignore */ }
+            if (!rect) continue;
+            const cs = win.getComputedStyle(child);
+            if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+            const ref = `n${nodes.length}`;
+            refs.set(ref, child);
+            let text = "";
+            for (const kn of child.childNodes) {
+              if (kn.nodeType === 3) { const s = (kn.textContent || "").trim(); if (s) { text += (text ? " " : "") + s; if (text.length > 120) break; } }
+            }
+            const node = { ref, tag: child.tagName.toLowerCase(), depth, rect };
+            if (text) node.text = text.slice(0, 160);
+            if (typeof child.className === "string" && child.className) node.cls = child.className.slice(0, 60);
+            if (INTERACTIVE[child.tagName] || cs.cursor === "pointer") node.tap = 1;
+            if (child.tagName === "INPUT" || child.tagName === "TEXTAREA") node.input = 1;
+            nodes.push(node);
+            walk(child, depth + 1);
+            if (truncated) return;
+          }
+        };
+        walk(doc.body, 0);
+        return {
+          ok: true,
+          snapshot: {
+            page: String(win.location.href).replace(/^https?:\/\/[^/]+/, ""),
+            width: win.innerWidth, height: win.innerHeight, scrollY: Math.round(win.scrollY),
+            nodes, truncated,
+          },
+        };
+      };
+      const mouse = (el, win, type, x, y) => {
+        el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: win, clientX: x, clientY: y, button: 0 }));
+      };
+      const doInteract = (p) => {
+        p = p || {};
+        const frame = mpFrame();
+        if (!frame) return { ok: false, error: "no-iframe", hint: "预览页还没渲染出来（项目未运行或页面在加载）" };
+        const type = String(p.action || "");
+        if (type === "reload") {
+          try { frame.contentWindow.location.reload(); return { ok: true, reloaded: true }; }
+          catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+        }
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        let el = typeof p.ref === "string" ? refs.get(p.ref) || null : null;
+        if (!el && typeof p.selector === "string") {
+          try { const hit = doc.querySelectorAll(p.selector); if (hit.length === 1) el = hit[0]; } catch { /* invalid selector */ }
+        }
+        let x = Number.isFinite(p.x) ? p.x : NaN;
+        let y = Number.isFinite(p.y) ? p.y : NaN;
+        if (!el && (Number.isNaN(x) || Number.isNaN(y))) return { ok: false, error: "target-not-found", hint: "ref 已失效就先 snapshot 一次拿新 ref，或改用 x/y 坐标" };
+        if (type === "scroll") {
+          const dy = Number.isFinite(p.dy) ? p.dy : 300;
+          try {
+            if (el && el.scrollHeight > el.clientHeight) el.scrollBy({ top: dy });
+            else win.scrollBy(0, dy);
+            return { ok: true, scrollY: Math.round(win.scrollY) };
+          } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+        }
+        if (!el) { el = doc.elementFromPoint(x, y); if (!el) return { ok: false, error: "target-not-found", hint: "该坐标上没有元素" }; }
+        if (Number.isNaN(x) || Number.isNaN(y)) {
+          const r = el.getBoundingClientRect();
+          x = r.left + r.width / 2; y = r.top + r.height / 2;
+        }
+        if (type === "tap") {
+          // frame.js captures mousedown/mouseup at the mp window level and
+          // synthesizes the touchstart → tap chain: synthetic MouseEvents are
+          // exactly what the simulator sees from a human pointer.
+          mouse(el, win, "mousedown", x, y);
+          setTimeout(() => mouse(el, win, "mouseup", x, y), 40);
+          return { ok: true, tapped: (el.tagName || "").toLowerCase(), at: [Math.round(x), Math.round(y)] };
+        }
+        if (type === "input") {
+          const text = typeof p.text === "string" ? p.text : "";
+          if (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") {
+            const inner = el.querySelector("input,textarea");
+            if (inner) el = inner;
+            else return { ok: false, error: "not-an-input", hint: "目标不是输入框：先 snapshot 找 input 标记的 ref" };
+          }
+          try {
+            el.focus();
+            const proto = el.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(el, text);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+            return { ok: true, typed: text.length };
+          } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+        }
+        return { ok: false, error: `未知 interact action: ${type}` };
+      };
+      window.addEventListener("message", (event) => {
+        const d = event && event.data;
+        if (!d || d.__wxaBridgeCmd !== 1 || !d.id) return;
+        if (typeof event.source !== "object" || !event.source || typeof event.source.postMessage !== "function") return;
+        let result;
+        try {
+          result = d.type === "snapshot" ? doSnapshot(d.payload) : doInteract(d.payload);
+        } catch (e) { result = { ok: false, error: String(e && e.message || e) }; }
+        try { event.source.postMessage({ __wxaBridge: 1, id: d.id, result }, "*"); } catch { /* the caller times out */ }
+      });
+    } catch { /* the fork patch is optional; never break the runner */ }
+  })();
