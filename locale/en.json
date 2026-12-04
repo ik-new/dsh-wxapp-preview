@@ -1,7 +1,1 @@
-{
-  "meta": {
-    "title": "Mini Program Live Preview",
-    "description": "Preview native / uni-app / Taro WeChat mini programs live in the DSH sidebar, powered by wxa-runner — no WeChat DevTools needed.",
-    "detail": "docs/DETAIL.md"
-  }
-}
+ewogICJtZXRhIjogewogICAgInRpdGxlIjogIk1pbmkgUHJvZ3JhbSBMaXZlIFByZXZpZXciLAogICAgImRlc2NyaXB0aW9uIjogIlByZXZpZXcgbmF0aXZlIC8gdW5pLWFwcCAvIFRhcm8gV2VDaGF0IG1pbmkgcHJvZ3JhbXMgbGl2ZSBpbiB0aGUgRFNIIHNpZGViYXIsIHBvd2VyZWQgYnkgd3hhLXJ1bm5lciDigJQgbm8gV2VDaGF0IERldlRvb2xzIG5lZWRlZC4iLAogICAgImRldGFpbCI6ICJkb2NzL0RFVEFJTC5tZCIKICB9Cn0K

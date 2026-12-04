@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="16" y="4" width="32" height="56" rx="7" fill="none" stroke="currentColor" stroke-width="3.5"/>
-  <rect x="21" y="12" width="22" height="34" rx="3" fill="none" stroke="currentColor" stroke-width="2.5"/>
-  <circle cx="32" cy="53" r="2.6" fill="currentColor"/>
-  <path d="M4 22c3.5 0 6.5 2.4 8 6 1.5-3.6 4.5-6 8-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-  <path d="M44 34c3.5 0 6.5 2.4 8 6 1.5-3.6 4.5-6 8-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-</svg>
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8cmVjdCB4PSIxNiIgeT0iNCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjU2IiByeD0iNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZS13aWR0aD0iMy41Ii8+CiAgPHJlY3QgeD0iMjEiIHk9IjEyIiB3aWR0aD0iMjIiIGhlaWdodD0iMzQiIHJ4PSIzIiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KICA8Y2lyY2xlIGN4PSIzMiIgY3k9IjUzIiByPSIyLjYiIGZpbGw9ImN1cnJlbnRDb2xvciIvPgogIDxwYXRoIGQ9Ik00IDIyYzMuNSAwIDYuNSAyLjQgOCA2IDEuNS0zLjYgNC41LTYgOC02IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNNDQgMzRjMy41IDAgNi41IDIuNCA4IDYgMS41LTMuNiA0LjUtNiA4LTYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iY3VycmVudENvbG9yIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K

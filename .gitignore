@@ -1,12 +1,1 @@
-# 依赖由 vendor/ 内 npm 安装重建，不入库
-vendor/node_modules/
-node_modules/
-
-# 开发期调研资料不发布
-_research/
-
-# 杂项
-*.log
-*.tsbuildinfo
-.DS_Store
-Thumbs.db
+IyDkvp3otZbnlLEgdmVuZG9yLyDlhoUgbnBtIOWuieijhemHjeW7uu+8jOS4jeWFpeW6kwp2ZW5kb3Ivbm9kZV9tb2R1bGVzLwpub2RlX21vZHVsZXMvCgojIOW8gOWPkeacn+iwg+eglOi1hOaWmeS4jeWPkeW4gwpfcmVzZWFyY2gvCgojIOadgumhuQoqLmxvZwoqLnRzYnVpbGRpbmZvCi5EU19TdG9yZQpUaHVtYnMuZGIK
