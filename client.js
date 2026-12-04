@@ -154,9 +154,13 @@ window.__ModuleLoader__.load({
     // (tools/glass-snippet.js) runs the snapshot/interact executor where the
     // mp page iframe IS same-origin. This tab only relays: poll the host
     // mailbox → postMessage the command into the iframe → collect the reply →
-    // post it back to the host. The bridge needs the preview tab OPEN; that is
-    // its one limit.
-    let bridgeTimer = 0
+    // post it back to the host. The bridge needs the preview tab OPEN — but
+    // NOT visible: the heartbeat rides a Worker timer, which browsers do not
+    // throttle for hidden/minimized windows (page setInterval aligns to
+    // ~1/min once the window is hidden, which used to kill the bridge).
+    let bridgeTimer = 0 // fallback path: page timer, only when Worker is unavailable
+    let bridgeWorker = null // preferred: Worker-thread heartbeat
+    let bridgeWorkerUrl = ''
     const bridgePending = new Map() // cmd id -> outer iframe we asked (for source check)
     function bridgeOuter() {
       const el = document.querySelector('iframe.wp-frame')
@@ -171,33 +175,82 @@ window.__ModuleLoader__.load({
       apiPost('bridge/done', { id: data.id, result: data.result || { ok: false, error: 'bad-reply' } })
         .catch(() => { /* the tool call times out */ })
     }
+    function bridgeRelayCommands(commands) {
+      const outer = bridgeOuter()
+      for (const cmd of commands) {
+        if (!outer) {
+          apiPost('bridge/done', { id: cmd.id, result: { ok: false, error: 'no-iframe', hint: '预览页还没渲染出来（项目未运行或页面在加载）' } }).catch(() => {})
+          continue
+        }
+        bridgePending.set(cmd.id, outer)
+        setTimeout(() => bridgePending.delete(cmd.id), 30_000)
+        try { outer.contentWindow.postMessage({ __wxaBridgeCmd: 1, id: cmd.id, type: cmd.type, payload: cmd.payload || {} }, '*') }
+        catch { bridgePending.delete(cmd.id); apiPost('bridge/done', { id: cmd.id, result: { ok: false, error: 'post-failed' } }).catch(() => {}) }
+      }
+    }
     function bridgeTick() {
-      // Poll even without an iframe: the fresh poll is how the host knows a
-      // tab is open; commands with nowhere to go settle immediately with a
-      // precise error instead of timing out.
+      // Fallback heartbeat (no Worker available): poll even without an iframe —
+      // the fresh poll is how the host knows a tab is open; commands with
+      // nowhere to go settle immediately with a precise error, not a timeout.
       apiGet('bridge/pending').then((data) => {
         if (!data || !data.ok || !Array.isArray(data.commands)) return
-        const outer = bridgeOuter()
-        for (const cmd of data.commands) {
-          if (!outer) {
-            apiPost('bridge/done', { id: cmd.id, result: { ok: false, error: 'no-iframe', hint: '预览页还没渲染出来（项目未运行或页面在加载）' } }).catch(() => {})
-            continue
-          }
-          bridgePending.set(cmd.id, outer)
-          setTimeout(() => bridgePending.delete(cmd.id), 30_000)
-          try { outer.contentWindow.postMessage({ __wxaBridgeCmd: 1, id: cmd.id, type: cmd.type, payload: cmd.payload || {} }, '*') }
-          catch { bridgePending.delete(cmd.id); apiPost('bridge/done', { id: cmd.id, result: { ok: false, error: 'post-failed' } }).catch(() => {}) }
-        }
+        bridgeRelayCommands(data.commands)
       }, () => { /* host offline; the next tick retries */ })
     }
+    // Worker source: it owns the 2s cadence and the heartbeat fetch, neither
+    // of which browser hidden-window throttling touches. Commands hop to the
+    // main thread as message events (never throttled) for the iframe relay.
+    function bridgeWorkerSource() {
+      return [
+        // absolute URL: a blob: worker must not rely on relative-URL resolution
+        `var API = ${JSON.stringify(`${location.origin}${API}`)};`,
+        'var timer = 0;',
+        'function tick() {',
+        '  fetch(API + "/bridge/pending", { cache: "no-store", headers: { accept: "application/json" } })',
+        '    .then(function (r) { return r.json(); })',
+        '    .then(function (d) { if (d && d.ok && Array.isArray(d.commands) && d.commands.length) self.postMessage(d.commands); })',
+        '    .catch(function () {});',
+        '}',
+        'self.onmessage = function (e) {',
+        '  if (e.data === "stop") { if (timer) clearInterval(timer); timer = 0; return; }',
+        '  if (e.data === "start" && !timer) { tick(); timer = setInterval(tick, 2000); }',
+        '};',
+      ].join('\n')
+    }
     function ensureBridge(on) {
-      if (on && !bridgeTimer) {
-        bridgeTick()
-        bridgeTimer = setInterval(bridgeTick, 2000)
+      if (on && !bridgeTimer && !bridgeWorker) {
+        try {
+          if (!bridgeWorkerUrl) bridgeWorkerUrl = URL.createObjectURL(new Blob([bridgeWorkerSource()], { type: 'text/javascript' }))
+          bridgeWorker = new Worker(bridgeWorkerUrl)
+          bridgeWorker.onmessage = (e) => { if (Array.isArray(e.data)) bridgeRelayCommands(e.data) }
+          bridgeWorker.onerror = () => {
+            // CSP or engine refused the worker: degrade to the throttled path
+            try { bridgeWorker.terminate() } catch { /* ignore */ }
+            bridgeWorker = null
+            if (!bridgeTimer) {
+              bridgeTick()
+              bridgeTimer = setInterval(bridgeTick, 2000)
+              window.addEventListener('message', bridgeRelayReply)
+            }
+          }
+          bridgeWorker.postMessage('start')
+        } catch {
+          bridgeWorker = null
+        }
+        if (!bridgeWorker) {
+          bridgeTick()
+          bridgeTimer = setInterval(bridgeTick, 2000)
+        }
         window.addEventListener('message', bridgeRelayReply)
-      } else if (!on && bridgeTimer) {
-        clearInterval(bridgeTimer)
-        bridgeTimer = 0
+      } else if (!on && (bridgeTimer || bridgeWorker)) {
+        if (bridgeWorker) {
+          try { bridgeWorker.postMessage('stop'); bridgeWorker.terminate() } catch { /* ignore */ }
+          bridgeWorker = null
+        }
+        if (bridgeTimer) {
+          clearInterval(bridgeTimer)
+          bridgeTimer = 0
+        }
         bridgePending.clear()
         window.removeEventListener('message', bridgeRelayReply)
       }

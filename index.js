@@ -830,13 +830,14 @@ function sessionWorkspace(state, exec) {
 
 // Queue a bridge command and wait for the sidebar tab to execute it. Resolves
 // with the tab's result, or an error-shaped object when no tab is listening or
-// the tab stayed busy. Poll cadence in the client is ~2s, so 15s covers
-// claim + execute + postback with headroom.
-function bridgeDispatch(state, type, payload, timeoutMs = 15_000) {
+// the tab stayed busy. The tab's heartbeat rides a Web Worker (no hidden-tab
+// throttling), but the command EXECUTOR lives in the preview iframe — a
+// minimized window throttles THAT page's timers, so allow generous headroom.
+function bridgeDispatch(state, type, payload, timeoutMs = 30_000) {
   return new Promise((resolve) => {
     const fresh = Date.now() - state.bridge.lastPing < 6_000
     if (!fresh) {
-      resolve({ ok: false, error: 'no-bridge', hint: '右侧边栏「小程序预览」标签没打开：桥需要该标签处于打开状态（它会每 2 秒取一次指令）' })
+      resolve({ ok: false, error: 'no-bridge', hint: '右侧边栏「小程序预览」标签没打开：桥需要该标签处于打开状态（窗口可以最小化，标签不能关）' })
       return
     }
     bridgePrune(state)
