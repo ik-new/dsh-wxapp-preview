@@ -1,0 +1,12 @@
+{
+  "name": "wxa-preview-vendor",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Vendored wxa-runner runtime for the dsh-wxapp-preview DSH plugin",
+  "scripts": {
+    "postinstall": "node ../tools/apply-glass.mjs"
+  },
+  "dependencies": {
+    "wxa-runner": "^0.14.0"
+  }
+}

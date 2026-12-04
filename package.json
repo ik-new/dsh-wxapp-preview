@@ -1,0 +1,47 @@
+{
+  "name": "dsh-wxapp-preview",
+  "version": "1.1.2",
+  "private": true,
+  "description": "Real-time WeChat mini program preview (native / uni-app / Taro) in the DSH right sidebar, powered by wxa-runner",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./launch.js": "./launch.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "launch.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs/DETAIL.md",
+    "tools/apply-glass.mjs",
+    "tools/glass-snippet.js",
+    "vendor/package.json",
+    "vendor/node_modules/**",
+    "LICENSE",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    },
+    "engines": {
+      "dsh": ">=0.2.0"
+    }
+  },
+  "keywords": ["miniprogram", "weapp", "wxml", "preview", "wxa-runner", "uniapp", "taro"],
+  "license": "MIT"
+}

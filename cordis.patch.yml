@@ -1,0 +1,4 @@
+- insert:
+    - id: wxa-preview
+      name: 'dsh-wxapp-preview'
+      config: {}

@@ -1,0 +1,12 @@
+# 依赖由 vendor/ 内 npm 安装重建，不入库
+vendor/node_modules/
+node_modules/
+
+# 开发期调研资料不发布
+_research/
+
+# 杂项
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "小程序实时预览",
+    "description": "基于 wxa-runner，在 DSH 侧边栏实时预览原生 / uni-app / Taro 开发的微信小程序，无需打开微信开发者工具。",
+    "detail": "docs/DETAIL.md"
+  }
+}
