@@ -216,6 +216,27 @@ function findCandidates(base) {
 }
 
 // ---------------------------------------------------------------------------
+// Liveness probe
+// ---------------------------------------------------------------------------
+// Node >= 17 resolves the literal 'localhost' verbatim, so a dev server told to
+// listen on 'localhost' can bind IPv6 ::1 ONLY and IPv4 127.0.0.1 gets nothing.
+// Probing a hard-coded 127.0.0.1 then fails, the supervisor kills a perfectly
+// healthy server, and the UI reports a bogus "process exited (SIGTERM)".
+// Try every loopback form (bracketed ::1 for the URL) and remember which won.
+const LOOPBACK_TARGETS = ['localhost', '127.0.0.1', '[::1]']
+
+async function probeLoopback(rec, path, timeoutMs = 2000) {
+  const tried = rec.pingHost ? [rec.pingHost, ...LOOPBACK_TARGETS.filter(h => h !== rec.pingHost)] : LOOPBACK_TARGETS
+  for (const host of tried) {
+    try {
+      const info = await httpGetJson(`http://${host}:${rec.port}${path}`, timeoutMs)
+      if (isRecord(info) && info.ok === true) { rec.pingHost = host; return info }
+    } catch { /* next loopback form */ }
+  }
+  return null
+}
+
+// ---------------------------------------------------------------------------
 // Manager state
 // ---------------------------------------------------------------------------
 
@@ -484,13 +505,11 @@ async function startServer(state, rec, { page } = {}) {
 
   rec.port = status.port
 
-  // health: ping the control middleware inside the runner process
+  // health: ping the control middleware inside the runner process (probeLoopback
+  // covers IPv4/IPv6 loopback — a localhost-only IPv6 bind must not read as dead)
   let healthy = false
   for (let i = 0; i < 16; i++) {
-    try {
-      const info = await httpGetJson(`http://127.0.0.1:${status.port}/__xapi__/ping`, 2000)
-      if (isRecord(info) && info.ok === true) { healthy = true; break }
-    } catch { /* retry */ }
+    if (await probeLoopback(rec, '/__xapi__/ping')) { healthy = true; break }
     await sleep(400)
   }
   if (!healthy) {
@@ -536,13 +555,9 @@ async function stopServer(state, rec, { keepAutoStart = false } = {}) {
 
 async function probeAlive(state, rec) {
   if (!rec.port || !rec.proc || rec.proc.exitCode !== null) return false
-  try {
-    const info = await httpGetJson(`http://127.0.0.1:${rec.port}/__xapi__/ping`, 2000)
-    if (isRecord(info) && info.ok === true) { rec.lastSeen = Date.now(); return true }
-    return false
-  } catch {
-    return false
-  }
+  const info = await probeLoopback(rec, '/__xapi__/ping')
+  if (info) { rec.lastSeen = Date.now(); return true }
+  return false
 }
 
 function findRec(state, input) {
